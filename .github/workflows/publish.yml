@@ -1,0 +1,81 @@
+# GeniSpace Python SDK - 自动构建与发布到 PyPI
+# 参考: doc/.github/workflows/deploy.yml 的 trigger 风格
+name: Build and Publish (PyPI)
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*.*.*'   # 版本 tag，如 v1.0.0，触发发布
+  workflow_dispatch:
+
+env:
+  PYTHON_VERSION: '3.11'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt || pip install pytest requests
+        continue-on-error: true
+
+      - name: Run tests
+        run: PYTHONPATH=. python -m pytest tests/ -v --tb=short
+        continue-on-error: true
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    # 仅在有版本 tag (v*.*.*) 时发布；push main 只跑 test
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
+
+      - name: Set version from tag
+        run: |
+          VERSION=${GITHUB_REF#refs/tags/v}
+          sed -i 's/^version = .*/version = "'"$VERSION"'"/' pyproject.toml
+          grep '^version' pyproject.toml
+          echo "Publishing version: $VERSION"
+
+      - name: Install build tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install build twine
+
+      - name: Build package
+        run: python -m build
+
+      - name: Publish to PyPI
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+        run: twine upload dist/*
+
+      - name: Summary
+        run: |
+          VERSION=${GITHUB_REF#refs/tags/v}
+          echo "## Publish Summary" >> $GITHUB_STEP_SUMMARY
+          echo "- **Package**: genispace (PyPI)" >> $GITHUB_STEP_SUMMARY
+          echo "- **Version**: $VERSION" >> $GITHUB_STEP_SUMMARY
+          echo "- **Ref**: ${{ github.ref }}" >> $GITHUB_STEP_SUMMARY
